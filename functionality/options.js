@@ -1,100 +1,125 @@
-let currentSettings = normalizeSettings(DEFAULT_SETTINGS);
+/* CiCo Carbon Tracker: settings page */
 
-function saveSettings() {
-  chrome.storage.local.set({ settings: currentSettings });
+const $ = (id) => document.getElementById(id);
+
+let settings = normalizeSettings();
+let toastTimer = null;
+let confirmTimer = null;
+
+function showToast(message) {
+  const toast = $("toast");
+  toast.textContent = message;
+  toast.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove("show"), 1600);
 }
 
-function setFieldValue(id, value) {
-  const field = document.getElementById(id);
-  if (!field) {
-    return;
-  }
-  if (field.type === "checkbox") {
-    field.checked = Boolean(value);
-  } else {
-    field.value = value;
-  }
+async function save(patch, message = "Saved") {
+  settings = normalizeSettings({ ...settings, ...patch });
+  await chrome.storage.local.set({ settings });
+  render();
+  showToast(message);
 }
 
-function toggleCustomPowerField() {
-  const field = document.getElementById("custom-power-field");
-  if (!field) {
-    return;
-  }
-  field.style.display = currentSettings.deviceProfile === "custom" ? "flex" : "none";
+function populateRegions() {
+  const select = $("grid-region");
+  select.replaceChildren(
+    ...Object.entries(GRID_REGIONS).map(([key, region]) => {
+      const option = document.createElement("option");
+      option.value = key;
+      option.textContent = region.value == null ? region.label : `${region.label} (≈${region.value} g/kWh)`;
+      return option;
+    })
+  );
 }
 
-function bindField(id, handler) {
-  const field = document.getElementById(id);
-  if (!field) {
-    return;
+function render() {
+  $("tracking-enabled").checked = settings.trackingEnabled;
+  $("suggestions-enabled").checked = settings.suggestionsEnabled;
+  $("show-graph").checked = settings.showGraph;
+
+  const retention = $("retention-days");
+  if (![...retention.options].some((o) => Number(o.value) === settings.retentionDays)) {
+    const option = document.createElement("option");
+    option.value = String(settings.retentionDays);
+    option.textContent = `${settings.retentionDays} days`;
+    retention.appendChild(option);
   }
-  field.addEventListener("change", handler);
+  retention.value = String(settings.retentionDays);
+
+  $("grid-region").value = settings.gridRegion;
+  $("custom-grid-row").hidden = settings.gridRegion !== "custom";
+  $("custom-grid").value = String(Math.round(settings.gridIntensity));
+
+  $("device-profile").value = settings.deviceProfile;
+  $("custom-power-row").hidden = settings.deviceProfile !== "custom";
+  $("custom-device-power").value = settings.customDevicePowerW ?? "";
 }
 
 function bindControls() {
-  bindField("tracking-enabled", (event) => {
-    currentSettings.trackingEnabled = event.target.checked;
-    saveSettings();
+  $("tracking-enabled").addEventListener("change", (e) =>
+    save({ trackingEnabled: e.target.checked }, e.target.checked ? "Tracking on" : "Tracking paused")
+  );
+  $("suggestions-enabled").addEventListener("change", (e) => save({ suggestionsEnabled: e.target.checked }));
+  $("show-graph").addEventListener("change", (e) => save({ showGraph: e.target.checked }));
+  $("retention-days").addEventListener("change", (e) => save({ retentionDays: Number(e.target.value) }));
+
+  $("grid-region").addEventListener("change", (e) => save({ gridRegion: e.target.value }));
+  $("custom-grid").addEventListener("change", (e) => {
+    const value = Number(e.target.value);
+    if (Number.isFinite(value) && value >= 0) {
+      save({ gridIntensity: value });
+    } else {
+      render();
+    }
   });
 
-  bindField("suggestions-enabled", (event) => {
-    currentSettings.suggestionsEnabled = event.target.checked;
-    saveSettings();
+  $("device-profile").addEventListener("change", (e) => save({ deviceProfile: e.target.value }));
+  $("custom-device-power").addEventListener("change", (e) => {
+    const value = Number(e.target.value);
+    save({ customDevicePowerW: Number.isFinite(value) && value > 0 ? value : null });
   });
 
-  bindField("show-graph", (event) => {
-    currentSettings.showGraph = event.target.checked;
-    saveSettings();
+  // Two-step confirmation for destructive action.
+  const resetStats = $("reset-stats");
+  resetStats.addEventListener("click", async () => {
+    if (!resetStats.classList.contains("is-confirming")) {
+      resetStats.classList.add("is-confirming");
+      resetStats.textContent = "Click again to delete";
+      clearTimeout(confirmTimer);
+      confirmTimer = setTimeout(() => {
+        resetStats.classList.remove("is-confirming");
+        resetStats.textContent = "Delete tracked data";
+      }, 4000);
+      return;
+    }
+    clearTimeout(confirmTimer);
+    resetStats.classList.remove("is-confirming");
+    resetStats.textContent = "Delete tracked data";
+    await chrome.runtime.sendMessage({ type: "resetStats" });
+    showToast("All tracked data deleted");
   });
 
-  bindField("retention-days", (event) => {
-    const value = Number(event.target.value || 45);
-    currentSettings.retentionDays = Number.isFinite(value) ? value : 45;
-    saveSettings();
+  $("reset-defaults").addEventListener("click", async () => {
+    settings = normalizeSettings(DEFAULT_SETTINGS);
+    await chrome.storage.local.set({ settings });
+    render();
+    showToast("Defaults restored");
   });
 
-  bindField("device-profile", (event) => {
-    currentSettings.deviceProfile = event.target.value;
-    toggleCustomPowerField();
-    saveSettings();
-  });
-
-  bindField("custom-device-power", (event) => {
-    const value = Number(event.target.value);
-    currentSettings.customDevicePowerW = Number.isFinite(value) && value > 0 ? value : null;
-    saveSettings();
-  });
-
-  const resetStats = document.getElementById("reset-stats");
-  resetStats.addEventListener("click", () => {
-    chrome.runtime.sendMessage({ type: "resetStats" });
-  });
-
-  const resetDefaults = document.getElementById("reset-defaults");
-  resetDefaults.addEventListener("click", () => {
-    currentSettings = normalizeSettings(DEFAULT_SETTINGS);
-    saveSettings();
-    renderSettings();
-  });
-}
-
-function renderSettings() {
-  setFieldValue("tracking-enabled", currentSettings.trackingEnabled);
-  setFieldValue("suggestions-enabled", currentSettings.suggestionsEnabled);
-  setFieldValue("show-graph", currentSettings.showGraph);
-  setFieldValue("retention-days", currentSettings.retentionDays);
-  setFieldValue("device-profile", currentSettings.deviceProfile);
-  setFieldValue("custom-device-power", currentSettings.customDevicePowerW || "");
-  toggleCustomPowerField();
-}
-
-function init() {
-  chrome.storage.local.get({ settings: DEFAULT_SETTINGS }, (data) => {
-    currentSettings = normalizeSettings(data.settings);
-    renderSettings();
-    bindControls();
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.settings) {
+      settings = normalizeSettings(changes.settings.newValue);
+      render();
+    }
   });
 }
 
-document.addEventListener("DOMContentLoaded", init);
+document.addEventListener("DOMContentLoaded", async () => {
+  $("version").textContent = `v${chrome.runtime.getManifest().version}`;
+  populateRegions();
+  const data = await chrome.storage.local.get("settings");
+  settings = normalizeSettings(data.settings);
+  render();
+  bindControls();
+});

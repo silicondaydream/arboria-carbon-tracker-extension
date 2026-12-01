@@ -1,88 +1,166 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 
 <head>
 	<meta charset="utf-8" />
-	<script src="functionality/constants.js" type="text/javascript"></script>
-	<script src="functionality/popup.js" type="text/javascript"></script>
-	<link href="style.css" rel="stylesheet" type="text/css" />
+	<title>CiCo Carbon Tracker</title>
+	<link href="theme.css" rel="stylesheet" />
+	<link href="popup.css" rel="stylesheet" />
+	<script src="functionality/constants.js" defer></script>
+	<script src="functionality/popup.js" defer></script>
 </head>
 
 <body>
-	<div class="body">
-		<div class="top-bar">
-			<div class="title-group">
-				<img class="logo-img" src="./icons/icon-128x128.png" alt="Arboria logo">
-				<div class="logo-text">Arboria Carbon Tracker</div>
+	<main class="popup is-loading">
+		<header class="top-bar">
+			<div class="brand">
+				<img class="brand-logo" src="icons/logo.svg" alt="" width="36" height="36">
+				<div class="brand-text">
+					<span class="brand-name">CiCo</span>
+					<span class="brand-sub">carbon tracker</span>
+				</div>
 			</div>
 			<div class="top-actions">
-				<div class="toggle-row">
-					<label class="toggle" data-tooltip="Toggle tracking">
-						<input type="checkbox" id="tracking-toggle" aria-label="Toggle tracking" />
-						<span class="toggle-pill"></span>
-					</label>
-					<button id="open-settings" class="icon-button" aria-label="Settings">
-						<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-							<path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"></path>
-							<path d="M19.4 13a7.6 7.6 0 0 0 .04-2l2-1.55a.5.5 0 0 0 .12-.64l-1.9-3.3a.5.5 0 0 0-.6-.22l-2.36.96a7.8 7.8 0 0 0-1.73-1l-.36-2.52a.5.5 0 0 0-.5-.42h-3.8a.5.5 0 0 0-.5.42l-.36 2.52a7.8 7.8 0 0 0-1.73 1l-2.36-.96a.5.5 0 0 0-.6.22l-1.9 3.3a.5.5 0 0 0 .12.64l2 1.55a7.6 7.6 0 0 0 0 2l-2 1.55a.5.5 0 0 0-.12.64l1.9 3.3c.14.24.44.34.7.22l2.36-.96a7.8 7.8 0 0 0 1.73 1l.36 2.52c.04.24.25.42.5.42h3.8c.25 0 .46-.18.5-.42l.36-2.52a7.8 7.8 0 0 0 1.73-1l2.36.96c.26.12.56.02.7-.22l1.9-3.3a.5.5 0 0 0-.12-.64L19.4 13Z"></path>
-						</svg>
-					</button>
+				<span id="tracking-state" class="tracking-state">Tracking</span>
+				<label class="switch" title="Pause or resume tracking">
+					<input type="checkbox" id="tracking-toggle" aria-label="Track browsing emissions" />
+					<span class="switch-track"></span>
+				</label>
+				<button id="open-settings" class="icon-button" type="button" aria-label="Open settings" title="Settings">
+					<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+						<path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"></path>
+						<path d="M19.4 13a7.6 7.6 0 0 0 .04-2l2-1.55a.5.5 0 0 0 .12-.64l-1.9-3.3a.5.5 0 0 0-.6-.22l-2.36.96a7.8 7.8 0 0 0-1.73-1l-.36-2.52a.5.5 0 0 0-.5-.42h-3.8a.5.5 0 0 0-.5.42l-.36 2.52a7.8 7.8 0 0 0-1.73 1l-2.36-.96a.5.5 0 0 0-.6.22l-1.9 3.3a.5.5 0 0 0 .12.64l2 1.55a7.6 7.6 0 0 0 0 2l-2 1.55a.5.5 0 0 0-.12.64l1.9 3.3c.14.24.44.34.7.22l2.36-.96a7.8 7.8 0 0 0 1.73 1l.36 2.52c.04.24.25.42.5.42h3.8c.25 0 .46-.18.5-.42l.36-2.52a7.8 7.8 0 0 0 1.73-1l2.36.96c.26.12.56.02.7-.22l1.9-3.3a.5.5 0 0 0-.12-.64L19.4 13Z"></path>
+					</svg>
+				</button>
+			</div>
+		</header>
+
+		<nav class="tabs" role="tablist" aria-label="Views">
+			<span class="tab-pill" aria-hidden="true"></span>
+			<button class="tab" role="tab" id="tab-today" aria-controls="panel-today" aria-selected="true" data-tab="today">Today</button>
+			<button class="tab" role="tab" id="tab-trends" aria-controls="panel-trends" aria-selected="false" tabindex="-1" data-tab="trends">Trends</button>
+			<button class="tab" role="tab" id="tab-sites" aria-controls="panel-sites" aria-selected="false" tabindex="-1" data-tab="sites">Sites</button>
+		</nav>
+
+		<div class="panels">
+		<div class="panel" role="tabpanel" id="panel-today" aria-labelledby="tab-today">
+		<section class="hero card" aria-labelledby="today-label">
+			<div class="hero-text">
+				<div id="today-label" class="eyebrow">Today's footprint</div>
+				<div class="hero-value">
+					<span id="today-carbon" class="big-number">0</span><span id="today-unit" class="big-unit">g</span>
+					<span class="big-suffix">CO<sub>2</sub>e</span>
 				</div>
+				<div id="today-mood" class="mood mood-light">Light as a leaf</div>
+				<div id="today-equivalent" class="equivalent">Start browsing and your footprint will appear here.</div>
 			</div>
-		</div>
-		<hr>
+			<div class="hero-art" aria-hidden="true">
+				<svg class="sprout" viewBox="0 0 80 80">
+					<ellipse class="sprout-pot-shadow" cx="40" cy="74" rx="20" ry="3"></ellipse>
+					<path class="sprout-pot" d="M24 52h32l-4 20H28z"></path>
+					<rect class="sprout-rim" x="21" y="48" width="38" height="7" rx="3.5"></rect>
+					<g class="sprout-plant">
+						<path class="sprout-stem" d="M40 48 C40 38 40 32 40 24"></path>
+						<path class="sprout-leaf sprout-leaf-l" d="M40 34 C30 34 22 28 20 18 C31 18 38 24 40 34Z"></path>
+						<path class="sprout-leaf sprout-leaf-r" d="M40 28 C48 28 56 22 58 10 C47 10 41 17 40 28Z"></path>
+					</g>
+				</svg>
+			</div>
+		</section>
 
-		<div class="annual-row">
-			<div class="forecast">
-				<div class="forecast-title">Annual Estimate</div>
-				<div id="forecast-count">Not enough data...</div>
+		<section class="chips" aria-label="Today's activity">
+			<div class="chip">
+				<span class="chip-value" id="today-pages">0</span>
+				<span class="chip-label">pages</span>
 			</div>
-		</div>
+			<div class="chip">
+				<span class="chip-value" id="today-time">0m</span>
+				<span class="chip-label">active</span>
+			</div>
+			<div class="chip">
+				<span class="chip-value" id="today-data">0 MB</span>
+				<span class="chip-label">transferred</span>
+			</div>
+		</section>
 
-		<div class="summary">
-			<div class="summary-card">
-				<div class="summary-label">Today (CO<sub>2</sub>e)</div>
-				<div id="today-carbon" class="summary-value">--</div>
+		<section id="insights-card" class="card insights-card" aria-labelledby="insights-title">
+			<div class="card-head">
+				<h2 id="insights-title">Tips</h2>
 			</div>
-			<div class="summary-card">
-				<div class="summary-label">Activity + Data</div>
-				<div class="summary-metric"><span id="today-time">--</span> active</div>
-				<div class="summary-metric"><span id="today-data">--</span> transfer</div>
-			</div>
-		</div>
-
-		<div class="main-content">
-			<div class="chart-caption" id="chart-caption">Data for the past 30 days:</div>
-			<div class="chart-row">
-				<div id="chart">
-					<div id="chart-default">Not enough data yet...</div>
-				</div>
-			</div>
-		</div>
-
-		<div class="section-row">
-			<div class="section">
-				<div class="section-title">Top domains (all time)</div>
-				<div id="domain-list" class="domain-list"></div>
-			</div>
-
-			<div class="section">
-				<div class="section-title">Insights</div>
-				<ul id="insights-list" class="insights-list"></ul>
-			</div>
+			<ul id="insights-list" class="insights-list"></ul>
+		</section>
 		</div>
 
-		<div class="methodology">
-			<div>Local-only tracking.</div>
-			<div>
-				Sources:
-				<a href="https://sustainablewebdesign.org/calculating-digital-emissions/" target="_blank" rel="noreferrer">Sustainable Web Design</a>,
-				<a href="https://httparchive.org/reports/page-weight#bytesTotal" target="_blank" rel="noreferrer">HTTP Archive</a>.
+		<div class="panel" role="tabpanel" id="panel-trends" aria-labelledby="tab-trends" hidden>
+		<section id="chart-card" class="card chart-card" aria-labelledby="chart-title">
+			<div class="card-head">
+				<h2 id="chart-title">Last 30 days</h2>
+				<span id="chart-avg" class="card-meta"></span>
 			</div>
+			<div id="chart" class="chart" role="img" aria-label="Daily emissions for the last 30 days">
+				<div id="chart-empty" class="chart-empty">Your 30-day trend will grow here</div>
+				<div id="chart-avg-line" class="chart-avg-line" hidden></div>
+				<div id="chart-bars" class="chart-bars"></div>
+				<div id="chart-tooltip" class="chart-tooltip" role="status"></div>
+			</div>
+			<div class="chart-axis"><span>30 days ago</span><span>today</span></div>
+		</section>
+
+		<section class="chips" aria-label="Weekly comparison">
+			<div class="chip">
+				<span class="chip-value" id="week-this">—</span>
+				<span class="chip-label">this week</span>
+			</div>
+			<div class="chip">
+				<span class="chip-value" id="week-last">—</span>
+				<span class="chip-label">last week</span>
+			</div>
+			<div class="chip">
+				<span class="chip-value" id="week-change">—</span>
+				<span class="chip-label">change</span>
+			</div>
+		</section>
+
+		<section class="card forecast-card" aria-labelledby="forecast-title">
+			<div class="card-head">
+				<h2 id="forecast-title">Yearly outlook</h2>
+				<span class="card-meta">at your current pace</span>
+			</div>
+			<div class="forecast-row">
+				<div class="forecast-value" id="forecast-count">—</div>
+				<ul class="forecast-equivalents">
+					<li><svg class="eq-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11l1.6-4.2A2 2 0 0 1 8.5 5.5h7a2 2 0 0 1 1.9 1.3L19 11h.5A1.5 1.5 0 0 1 21 12.5V17h-2a2 2 0 0 1-4 0H9a2 2 0 0 1-4 0H3v-4.5A1.5 1.5 0 0 1 4.5 11H5Zm2.2 0h9.6l-1.2-3.3a.5.5 0 0 0-.5-.3h-6.2a.5.5 0 0 0-.5.3L7.2 11Z"/></svg><span id="eq-car">—</span></li>
+					<li><svg class="eq-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm0 3v13h8V5H8Zm4.6 2-2.6 4.5h2l-.6 3.5 2.6-4.5h-2l.6-3.5Z"/></svg><span id="eq-phone">—</span></li>
+					<li><svg class="eq-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c3.3 0 6 2.6 6 5.8 0 .6-.1 1.1-.2 1.6A4.5 4.5 0 0 1 16.5 18H13v4h-2v-4H7.5a4.5 4.5 0 0 1-1.3-8.6A5.8 5.8 0 0 1 12 2Z"/></svg><span id="eq-trees">—</span></li>
+				</ul>
+			</div>
+		</section>
+
 		</div>
 
-		<div id="toggle-toast" class="toast" role="status" aria-live="polite"></div>
-	</div>
+		<div class="panel" role="tabpanel" id="panel-sites" aria-labelledby="tab-sites" hidden>
+		<section class="card" aria-labelledby="domains-title">
+			<div class="card-head">
+				<h2 id="domains-title">Top sites</h2>
+				<span id="domains-meta" class="card-meta"></span>
+			</div>
+			<ol id="domain-list" class="domain-list"></ol>
+		</section>
+
+
+		</div>
+		</div>
+
+		<footer class="foot">
+			<span class="foot-private">
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Zm-1.2 14.2-3.5-3.5 1.4-1.4 2.1 2.1 4.9-4.9 1.4 1.4-6.3 6.3Z"/></svg>
+				100% local. Nothing leaves your device.
+			</span>
+			<a href="https://sustainablewebdesign.org/estimating-digital-emissions/" target="_blank" rel="noopener noreferrer">Methodology</a>
+		</footer>
+
+		<div id="toast" class="toast" role="status" aria-live="polite"></div>
+	</main>
 </body>
 
 </html>

@@ -1,161 +1,144 @@
-function collectResourceCounts(entries) {
-  const counts = {
-    img: 0,
-    script: 0,
-    css: 0,
-    font: 0,
-    fetch: 0,
-    xhr: 0,
-    media: 0,
-    other: 0
-  };
+/*
+ * CiCo Carbon Tracker content script.
+ *
+ * Measures how heavy the current page is (bytes transferred, media signals) and
+ * how long it is actively used. Only aggregate numbers are sent to the service
+ * worker; page URLs, titles and content are never read or stored.
+ */
+(() => {
+  const IDLE_THRESHOLD_MS = 30_000;
+  const TICK_MS = 5_000;
+  const FLUSH_EVERY_SECONDS = 30;
 
-  entries.forEach((entry) => {
-    const type = entry.initiatorType || "other";
-    if (type === "img" || type === "image") {
-      counts.img += 1;
-    } else if (type === "script") {
-      counts.script += 1;
-    } else if (type === "css" || type === "link") {
-      counts.css += 1;
-    } else if (type === "font") {
-      counts.font += 1;
-    } else if (type === "xmlhttprequest") {
-      counts.xhr += 1;
-    } else if (type === "fetch") {
-      counts.fetch += 1;
-    } else if (type === "video" || type === "audio") {
-      counts.media += 1;
-    } else {
-      counts.other += 1;
-    }
-  });
-
-  return counts;
-}
-
-function calculateMediaScore(resourceCounts) {
-  const videoCount = document.querySelectorAll("video").length;
-  const audioCount = document.querySelectorAll("audio").length;
-  const imageCount = document.images ? document.images.length : 0;
-  const scriptCount = resourceCounts.script || 0;
-  const mediaSignals = [
-    videoCount > 0 ? 0.6 : 0,
-    audioCount > 0 ? 0.2 : 0,
-    Math.min(0.2, imageCount / 60),
-    Math.min(0.2, scriptCount / 120)
-  ];
-  const score = mediaSignals.reduce((sum, value) => sum + value, 0);
-  return Math.max(0, Math.min(1, score));
-}
-
-function collectTransferBytes(entries) {
-  return entries.reduce((sum, entry) => {
-    const size = entry.transferSize || entry.encodedBodySize || 0;
-    return sum + size;
-  }, 0);
-}
-
-function sendPageMetrics(settings) {
-  const hostname = (window.location.hostname || "unknown").toLowerCase();
-  const url = window.location.href || "";
-  const title = document.title || "";
-  const navEntry = performance.getEntriesByType("navigation")[0];
-  const resourceEntries = performance.getEntriesByType("resource");
-  const navBytes = navEntry ? (navEntry.transferSize || navEntry.encodedBodySize || 0) : 0;
-  const resourceBytes = collectTransferBytes(resourceEntries);
-  const resourceCounts = collectResourceCounts(resourceEntries);
-  const mediaScore = calculateMediaScore(resourceCounts);
-  const bytes = navBytes + resourceBytes;
-
-  chrome.runtime.sendMessage({
-    type: "pageMetrics",
-    payload: {
-      timestamp: Date.now(),
-      hostname,
-      url,
-      title,
-      bytes,
-      resourceCounts,
-      mediaScore
-    }
-  });
-
-  startActiveTimeTracking(settings, { hostname, url, mediaScore });
-}
-
-function startActiveTimeTracking(settings, context) {
-  if (!settings.trackingEnabled) {
-    return;
-  }
-
-  const idleThreshold = 30000;
-  const tickInterval = 5000;
-  const sendEverySeconds = 30;
+  let trackingEnabled = false;
+  let mediaScore = 0;
+  let pendingSeconds = 0;
   let lastTick = Date.now();
   let lastInteraction = Date.now();
-  let pendingSeconds = 0;
+  let intervalId = null;
+  let metricsSent = false;
+
+  function send(message) {
+    try {
+      chrome.runtime.sendMessage(message).catch(() => {});
+    } catch {
+      // Extension was reloaded or updated; this page's script is orphaned.
+      stopActiveTimeTracking();
+    }
+  }
+
+  function collectTransferBytes(entries) {
+    return entries.reduce((sum, entry) => sum + (entry.transferSize || entry.encodedBodySize || 0), 0);
+  }
+
+  function calculateMediaScore(resourceEntries) {
+    const videos = document.getElementsByTagName("video").length;
+    const audios = document.getElementsByTagName("audio").length;
+    const images = document.images ? document.images.length : 0;
+    const scripts = resourceEntries.filter((entry) => entry.initiatorType === "script").length;
+    const score =
+      (videos > 0 ? 0.6 : 0) +
+      (audios > 0 ? 0.2 : 0) +
+      Math.min(0.2, images / 60) +
+      Math.min(0.2, scripts / 120);
+    return Math.max(0, Math.min(1, score));
+  }
+
+  function sendPageMetrics() {
+    if (metricsSent || !trackingEnabled) {
+      return;
+    }
+    metricsSent = true;
+    const [navEntry] = performance.getEntriesByType("navigation");
+    const resourceEntries = performance.getEntriesByType("resource");
+    const navBytes = navEntry ? navEntry.transferSize || navEntry.encodedBodySize || 0 : 0;
+    mediaScore = calculateMediaScore(resourceEntries);
+
+    send({
+      type: "pageMetrics",
+      payload: { bytes: navBytes + collectTransferBytes(resourceEntries), mediaScore }
+    });
+  }
+
+  function flushActiveTime(force) {
+    if (pendingSeconds < 1 && !force) {
+      return;
+    }
+    const deltaSeconds = Math.round(pendingSeconds);
+    pendingSeconds = 0;
+    if (deltaSeconds > 0) {
+      send({ type: "activeTime", payload: { deltaSeconds, mediaScore } });
+    }
+  }
+
+  function tick() {
+    const now = Date.now();
+    const playingMedia = Array.from(document.getElementsByTagName("video")).some((v) => !v.paused);
+    const isActive = !document.hidden && (now - lastInteraction < IDLE_THRESHOLD_MS || playingMedia);
+    if (isActive) {
+      pendingSeconds += Math.min(now - lastTick, TICK_MS * 2) / 1000;
+    }
+    lastTick = now;
+    if (pendingSeconds >= FLUSH_EVERY_SECONDS) {
+      flushActiveTime(false);
+    }
+  }
 
   function markInteraction() {
     lastInteraction = Date.now();
   }
 
-  function flushPending(force) {
-    if (pendingSeconds < 1 && !force) {
+  function startActiveTimeTracking() {
+    if (intervalId !== null) {
       return;
     }
-    const delta = pendingSeconds;
+    lastTick = Date.now();
+    intervalId = window.setInterval(tick, TICK_MS);
+  }
+
+  function stopActiveTimeTracking() {
+    if (intervalId !== null) {
+      window.clearInterval(intervalId);
+      intervalId = null;
+    }
     pendingSeconds = 0;
-    chrome.runtime.sendMessage({
-      type: "activeTime",
-      payload: {
-        timestamp: Date.now(),
-        hostname: context.hostname,
-        url: context.url,
-        mediaScore: context.mediaScore,
-        deltaSeconds: delta
-      }
-    });
   }
 
-  function tick() {
-    const now = Date.now();
-    const isActive = !document.hidden && now - lastInteraction < idleThreshold;
-    if (isActive) {
-      pendingSeconds += (now - lastTick) / 1000;
+  function applyTracking(enabled) {
+    trackingEnabled = enabled;
+    if (!enabled) {
+      stopActiveTimeTracking();
+      return;
     }
-    lastTick = now;
-    if (pendingSeconds >= sendEverySeconds) {
-      flushPending();
+    if (document.readyState === "complete") {
+      sendPageMetrics();
+    } else {
+      window.addEventListener("load", sendPageMetrics, { once: true });
     }
+    startActiveTimeTracking();
   }
 
-  const intervalId = window.setInterval(tick, tickInterval);
-
-  window.addEventListener("beforeunload", () => {
-    flushPending(true);
-    window.clearInterval(intervalId);
+  ["pointermove", "keydown", "scroll", "touchstart", "wheel"].forEach((eventName) => {
+    window.addEventListener(eventName, markInteraction, { passive: true, capture: true });
   });
 
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
-      flushPending(true);
+      flushActiveTime(true);
+    } else {
+      lastTick = Date.now();
     }
   });
 
-  ["mousemove", "keydown", "scroll", "touchstart"].forEach((eventName) => {
-    window.addEventListener(eventName, markInteraction, { passive: true });
-  });
-}
+  window.addEventListener("pagehide", () => flushActiveTime(true));
 
-chrome.storage.local.get({ settings: DEFAULT_SETTINGS }, (data) => {
-  const settings = normalizeSettings(data.settings);
-  if (!settings.trackingEnabled) {
-    return;
-  }
-  if (document.readyState === "complete") {
-    sendPageMetrics(settings);
-  } else {
-    window.addEventListener("load", () => sendPageMetrics(settings), { once: true });
-  }
-});
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.settings) {
+      applyTracking(normalizeSettings(changes.settings.newValue).trackingEnabled);
+    }
+  });
+
+  chrome.storage.local.get("settings").then((data) => {
+    applyTracking(normalizeSettings(data.settings).trackingEnabled);
+  });
+})();

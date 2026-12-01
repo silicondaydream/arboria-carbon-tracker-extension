@@ -1,0 +1,209 @@
+/* CiCo Carbon Tracker: shared design tokens and fonts (bundled locally, SIL OFL). */
+
+@font-face {
+	font-family: "Fredoka";
+	src: url("fonts/fredoka-latin-500-normal.woff2") format("woff2");
+	font-weight: 500;
+	font-display: swap;
+}
+@font-face {
+	font-family: "Fredoka";
+	src: url("fonts/fredoka-latin-600-normal.woff2") format("woff2");
+	font-weight: 600;
+	font-display: swap;
+}
+@font-face {
+	font-family: "Fredoka";
+	src: url("fonts/fredoka-latin-700-normal.woff2") format("woff2");
+	font-weight: 700;
+	font-display: swap;
+}
+@font-face {
+	font-family: "Nunito";
+	src: url("fonts/nunito-latin-400-normal.woff2") format("woff2");
+	font-weight: 400;
+	font-display: swap;
+}
+@font-face {
+	font-family: "Nunito";
+	src: url("fonts/nunito-latin-600-normal.woff2") format("woff2");
+	font-weight: 600;
+	font-display: swap;
+}
+@font-face {
+	font-family: "Nunito";
+	src: url("fonts/nunito-latin-700-normal.woff2") format("woff2");
+	font-weight: 700;
+	font-display: swap;
+}
+@font-face {
+	font-family: "Nunito";
+	src: url("fonts/nunito-latin-800-normal.woff2") format("woff2");
+	font-weight: 800;
+	font-display: swap;
+}
+
+:root {
+	/* Pale green eco palette */
+	--mint-50: #f4fbf3;
+	--mint-100: #e6f5e4;
+	--mint-200: #d2ecd0;
+	--mint-300: #b5dfb6;
+	--sage-400: #8fcb9b;
+	--leaf-500: #4faa68;
+	--leaf-600: #3b8f55;
+	--forest-700: #2a6b42;
+	--forest-800: #1f4d33;
+	--forest-900: #163525;
+	--sun-400: #f6c453;
+	--sun-100: #fdf1cf;
+	--clay-400: #e8946b;
+	--clay-100: #fbe3d6;
+	--sky-300: #9fd3dc;
+
+	--bg: var(--mint-50);
+	--surface: #ffffff;
+	--surface-soft: var(--mint-100);
+	--border: var(--mint-200);
+	--text: var(--forest-900);
+	--text-muted: #5b7a66;
+	--accent: var(--leaf-500);
+	--accent-strong: var(--forest-700);
+
+	--radius-sm: 10px;
+	--radius: 16px;
+	--radius-lg: 22px;
+	--shadow: 0 1px 2px rgba(22, 53, 37, 0.06), 0 6px 18px rgba(22, 53, 37, 0.07);
+	--shadow-lift: 0 2px 4px rgba(22, 53, 37, 0.08), 0 12px 28px rgba(22, 53, 37, 0.12);
+
+	--font-display: "Fredoka", "Nunito", ui-rounded, system-ui, sans-serif;
+	--font-body: "Nunito", ui-rounded, system-ui, -apple-system, "Segoe UI", sans-serif;
+
+	--ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+	--ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+	color-scheme: light;
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+body {
+	margin: 0;
+	font-family: var(--font-body);
+	color: var(--text);
+	background: var(--bg);
+	-webkit-font-smoothing: antialiased;
+}
+
+a {
+	color: var(--accent-strong);
+	text-decoration-thickness: 1px;
+	text-underline-offset: 2px;
+}
+
+a:hover {
+	color: var(--leaf-500);
+}
+
+:focus-visible {
+	outline: 2px solid var(--leaf-500);
+	outline-offset: 2px;
+}
+
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+}
+
+/* Toggle switch */
+.switch {
+	position: relative;
+	display: inline-flex;
+	flex-shrink: 0;
+	cursor: pointer;
+}
+
+.switch input {
+	position: absolute;
+	opacity: 0;
+	width: 100%;
+	height: 100%;
+	margin: 0;
+	cursor: pointer;
+}
+
+.switch-track {
+	width: 40px;
+	height: 24px;
+	border-radius: 999px;
+	background: var(--mint-300);
+	position: relative;
+	transition: background 0.25s var(--ease-out);
+}
+
+.switch-track::after {
+	content: "";
+	position: absolute;
+	top: 3px;
+	left: 3px;
+	width: 18px;
+	height: 18px;
+	border-radius: 50%;
+	background: #fff;
+	box-shadow: 0 1px 3px rgba(22, 53, 37, 0.25);
+	transition: transform 0.3s var(--ease-spring);
+}
+
+.switch input:checked + .switch-track {
+	background: var(--leaf-500);
+}
+
+.switch input:checked + .switch-track::after {
+	transform: translateX(16px);
+}
+
+.switch input:focus-visible + .switch-track {
+	outline: 2px solid var(--leaf-500);
+	outline-offset: 2px;
+}
+
+/* Toast */
+.toast {
+	position: fixed;
+	left: 50%;
+	bottom: 14px;
+	transform: translate(-50%, 12px);
+	padding: 8px 14px;
+	border-radius: 999px;
+	background: var(--forest-800);
+	color: var(--mint-50);
+	font-weight: 700;
+	font-size: 12px;
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 0.25s var(--ease-out), transform 0.35s var(--ease-spring);
+	z-index: 50;
+}
+
+.toast.show {
+	opacity: 1;
+	transform: translate(-50%, 0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.001ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.001ms !important;
+	}
+}

@@ -1,260 +1,251 @@
+/*
+ * CiCo Carbon Tracker service worker.
+ *
+ * Receives page metrics from the content script, turns them into CO2e
+ * estimates and aggregates them per day and per domain in chrome.storage.local.
+ * Nothing ever leaves the device.
+ */
 importScripts("constants.js");
 
-const DEFAULT_STATS = {
-  days: {},
-  domains: {},
-  recentPages: []
-};
-
-const tabBytes = {};
+// Bytes observed via response headers, per tab, since that tab's last navigation.
+// Service workers can be suspended, so this is best-effort; the content script's
+// Performance API figure is used as a floor.
+const tabBytes = new Map();
 let updateQueue = Promise.resolve();
+
+chrome.webRequest.onBeforeRequest.addListener(
+  (details) => {
+    if (details.tabId >= 0 && details.type === "main_frame") {
+      tabBytes.set(details.tabId, 0);
+    }
+  },
+  { urls: ["<all_urls>"], types: ["main_frame"] }
+);
 
 chrome.webRequest.onCompleted.addListener(
   (details) => {
-    if (details.tabId == null || details.tabId < 0) {
+    if (details.tabId == null || details.tabId < 0 || details.fromCache) {
       return;
     }
-    const headers = details.responseHeaders || [];
-    const lengthHeader = headers.find((header) => header.name && header.name.toLowerCase() === "content-length");
-    if (!lengthHeader || !lengthHeader.value) {
-      return;
-    }
-    const size = Number.parseInt(lengthHeader.value, 10);
+    const header = (details.responseHeaders || []).find(
+      (h) => h.name && h.name.toLowerCase() === "content-length"
+    );
+    const size = header ? Number.parseInt(header.value, 10) : NaN;
     if (!Number.isFinite(size) || size <= 0) {
       return;
     }
-    tabBytes[details.tabId] = (tabBytes[details.tabId] || 0) + size;
+    tabBytes.set(details.tabId, (tabBytes.get(details.tabId) || 0) + size);
   },
   { urls: ["<all_urls>"] },
   ["responseHeaders"]
 );
 
-function getDateKey(timestamp) {
-  const date = new Date(timestamp || Date.now());
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function parseDateKey(key) {
-  const parts = String(key).split("-");
-  if (parts.length !== 3) {
-    return new Date("invalid");
-  }
-  const year = Number(parts[0]);
-  const month = Number(parts[1]) - 1;
-  const day = Number(parts[2]);
-  return new Date(year, month, day);
-}
+chrome.tabs.onRemoved.addListener((tabId) => tabBytes.delete(tabId));
 
 function getDomainMultiplier(settings, hostname) {
-  if (!settings || !hostname) {
-    return 1;
-  }
-  const override = settings.domainIntensity[hostname];
-  if (Number.isFinite(override)) {
-    return Math.max(0.1, Math.min(3, Number(override)));
+  if (Object.prototype.hasOwnProperty.call(settings.domainIntensity, hostname)) {
+    return settings.domainIntensity[hostname];
   }
   return 1;
 }
 
+function newBucket() {
+  return { pageViews: 0, dataGB: 0, activeSeconds: 0, emissionsG: 0, mediaScoreSum: 0 };
+}
+
 function ensureDay(stats, key) {
-  if (!stats.days[key]) {
-    stats.days[key] = {
-      pageViews: 0,
-      dataGB: 0,
-      activeSeconds: 0,
-      emissionsG: 0,
-      mediaScoreSum: 0
-    };
+  if (!Object.prototype.hasOwnProperty.call(stats.days, key)) {
+    stats.days[key] = newBucket();
   }
   return stats.days[key];
 }
 
 function ensureDomain(stats, hostname) {
-  if (!stats.domains[hostname]) {
-    stats.domains[hostname] = {
-      pageViews: 0,
-      dataGB: 0,
-      activeSeconds: 0,
-      emissionsG: 0,
-      mediaScoreSum: 0,
-      lastSeen: 0
-    };
+  if (!Object.prototype.hasOwnProperty.call(stats.domains, hostname)) {
+    stats.domains[hostname] = { ...newBucket(), lastSeen: 0 };
   }
   return stats.domains[hostname];
 }
 
-function purgeOldDays(stats, retentionDays) {
-  const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() - Math.max(1, retentionDays) + 1);
-  Object.keys(stats.days).forEach((key) => {
-    const entryDate = parseDateKey(key);
-    if (Number.isNaN(entryDate.getTime()) || entryDate < cutoff) {
+function purgeOld(stats, retentionDays) {
+  const cutoffDate = new Date();
+  cutoffDate.setHours(0, 0, 0, 0);
+  cutoffDate.setDate(cutoffDate.getDate() - retentionDays + 1);
+
+  for (const key of Object.keys(stats.days)) {
+    const date = parseDateKey(key);
+    if (!date || date < cutoffDate) {
       delete stats.days[key];
     }
-  });
-}
-
-function purgeOldDomains(stats, retentionDays) {
-  const cutoff = Date.now() - Math.max(1, retentionDays) * 24 * 60 * 60 * 1000;
-  Object.keys(stats.domains).forEach((hostname) => {
-    const lastSeen = stats.domains[hostname].lastSeen || 0;
-    if (lastSeen < cutoff) {
+  }
+  for (const [hostname, domain] of Object.entries(stats.domains)) {
+    if ((domain.lastSeen || 0) < cutoffDate.getTime()) {
       delete stats.domains[hostname];
     }
-  });
+  }
 }
 
 function calculateDataEmissions(bytes, settings, mediaScore, domainMultiplier) {
-  const dataGB = bytes > 0 ? bytes / (1024 * 1024 * 1024) : 0;
-  const mediaBoost = 1 + (mediaScore || 0) * settings.dataTransferMultiplier;
-  if (!dataGB) {
-    return {
-      dataGB: 0,
-      emissionsG: settings.dataTransferFallbackGrams * mediaBoost * domainMultiplier
-    };
+  const mediaBoost = 1 + mediaScore * settings.dataTransferMultiplier;
+  if (!bytes) {
+    return { dataGB: 0, emissionsG: settings.dataTransferFallbackGrams * mediaBoost * domainMultiplier };
   }
+  const dataGB = bytes / 1024 ** 3;
   const energyKwh = dataGB * settings.energyPerGB * settings.cacheFactor;
-  const emissionsG = energyKwh * settings.gridIntensity * mediaBoost * domainMultiplier;
-  return { dataGB, emissionsG };
+  return { dataGB, emissionsG: energyKwh * settings.gridIntensity * mediaBoost * domainMultiplier };
 }
 
 function calculateDeviceEmissions(deltaSeconds, settings, mediaScore, domainMultiplier) {
-  const basePower = getDevicePower(settings);
-  const mediaBoost = 1 + (mediaScore || 0) * settings.mediaPowerMultiplier;
-  const effectivePower = basePower * mediaBoost;
-  const energyKwh = (effectivePower * (deltaSeconds / 3600)) / 1000;
+  const watts = getDevicePower(settings) * (1 + mediaScore * settings.mediaPowerMultiplier);
+  const energyKwh = (watts * (deltaSeconds / 3600)) / 1000;
   return energyKwh * settings.gridIntensity * domainMultiplier;
 }
 
-function getStorage() {
-  return new Promise((resolve) => {
-    chrome.storage.local.get({ settings: DEFAULT_SETTINGS, stats: DEFAULT_STATS }, resolve);
-  });
+async function readState() {
+  const data = await chrome.storage.local.get(["settings", "stats"]);
+  const stats = data.stats && typeof data.stats === "object" ? data.stats : emptyStats();
+  stats.days = stats.days && typeof stats.days === "object" ? stats.days : {};
+  stats.domains = stats.domains && typeof stats.domains === "object" ? stats.domains : {};
+  // Older versions stored full URLs and page titles; we no longer keep them.
+  delete stats.recentPages;
+  stats.version = 2;
+  return { settings: normalizeSettings(data.settings), stats };
 }
 
-function setStorage(items) {
-  return new Promise((resolve) => {
-    chrome.storage.local.set(items, resolve);
-  });
-}
-
+/**
+ * Serialise read-modify-write cycles so concurrent messages don't clobber each
+ * other. Only `stats` is written back, so settings edited in the options page
+ * are never overwritten by a stale copy.
+ */
 function updateStats(updater) {
-  updateQueue = updateQueue.then(async () => {
-    const data = await getStorage();
-    const settings = normalizeSettings(data.settings);
-    const stats = Object.assign({}, DEFAULT_STATS, data.stats || {});
-    stats.days = stats.days || {};
-    stats.domains = stats.domains || {};
-    stats.recentPages = Array.isArray(stats.recentPages) ? stats.recentPages : [];
-    updater(stats, settings);
-    purgeOldDays(stats, settings.retentionDays);
-    purgeOldDomains(stats, settings.retentionDays);
-    await setStorage({ stats, settings });
-  });
+  updateQueue = updateQueue
+    .then(async () => {
+      const { settings, stats } = await readState();
+      updater(stats, settings);
+      purgeOld(stats, settings.retentionDays);
+      await chrome.storage.local.set({ stats });
+    })
+    .catch((error) => console.error("CiCo: failed to update stats", error));
   return updateQueue;
 }
 
-chrome.runtime.onInstalled.addListener(() => {
-  updateStats(() => {});
+/** Hostname is derived from the sender, never trusted from the message payload. */
+function senderHostname(sender) {
+  try {
+    const url = new URL(sender.url || (sender.tab && sender.tab.url) || "");
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      return null;
+    }
+    const host = url.hostname.toLowerCase();
+    return host && host.length <= LIMITS.maxHostnameLength ? host : null;
+  } catch {
+    return null;
+  }
+}
+
+const EXTENSION_ORIGIN = chrome.runtime.getURL("");
+
+/** Our own popup/options pages (the options page may be open in a tab). */
+function isFromExtensionPage(sender) {
+  return sender.id === chrome.runtime.id && String(sender.url || "").startsWith(EXTENSION_ORIGIN);
+}
+
+/** Our content script, running in a web page's top frame. */
+function isFromContentScript(sender) {
+  return sender.id === chrome.runtime.id && Boolean(sender.tab) && sender.frameId === 0 && !isFromExtensionPage(sender);
+}
+
+function handlePageMetrics(payload, sender) {
+  const hostname = senderHostname(sender);
+  if (!hostname) {
+    return;
+  }
+  const tabId = sender.tab.id;
+  const mediaScore = clampNumber(payload.mediaScore, 0, 1, 0);
+  const pageBytes = clampNumber(payload.bytes, 0, LIMITS.maxBytesPerPage, 0);
+  const headerBytes = tabBytes.get(tabId) || 0;
+  tabBytes.set(tabId, 0);
+
+  return updateStats((stats, settings) => {
+    if (!settings.trackingEnabled) {
+      return;
+    }
+    const now = Date.now();
+    const domainMultiplier = getDomainMultiplier(settings, hostname);
+    const bytes = Math.min(LIMITS.maxBytesPerPage, Math.max(pageBytes, headerBytes));
+    const { dataGB, emissionsG } = calculateDataEmissions(bytes, settings, mediaScore, domainMultiplier);
+
+    for (const bucket of [ensureDay(stats, dateKey(now)), ensureDomain(stats, hostname)]) {
+      bucket.pageViews += 1;
+      bucket.dataGB += dataGB;
+      bucket.emissionsG += emissionsG;
+      bucket.mediaScoreSum += mediaScore;
+    }
+    stats.domains[hostname].lastSeen = now;
+  });
+}
+
+function handleActiveTime(payload, sender) {
+  const hostname = senderHostname(sender);
+  const deltaSeconds = clampNumber(payload.deltaSeconds, 0, LIMITS.maxActiveDeltaSeconds, 0);
+  if (!hostname || deltaSeconds <= 0) {
+    return;
+  }
+  const mediaScore = clampNumber(payload.mediaScore, 0, 1, 0);
+
+  return updateStats((stats, settings) => {
+    if (!settings.trackingEnabled) {
+      return;
+    }
+    const now = Date.now();
+    const emissionsG = calculateDeviceEmissions(
+      deltaSeconds,
+      settings,
+      mediaScore,
+      getDomainMultiplier(settings, hostname)
+    );
+    for (const bucket of [ensureDay(stats, dateKey(now)), ensureDomain(stats, hostname)]) {
+      bucket.activeSeconds += deltaSeconds;
+      bucket.emissionsG += emissionsG;
+    }
+    stats.domains[hostname].lastSeen = now;
+  });
+}
+
+chrome.runtime.onInstalled.addListener(async () => {
+  // Normalise/migrate stored data and settings on install or update.
+  const data = await chrome.storage.local.get("settings");
+  await chrome.storage.local.set({ settings: normalizeSettings(data.settings) });
+  await updateStats(() => {});
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (!message || !message.type) {
-    return;
+  if (!message || typeof message.type !== "string") {
+    return false;
   }
+  const payload = message.payload && typeof message.payload === "object" ? message.payload : {};
 
-  if (message.type === "pageMetrics") {
-    updateStats((stats, settings) => {
-      if (!settings.trackingEnabled) {
-        return;
+  switch (message.type) {
+    case "pageMetrics":
+      if (isFromContentScript(sender)) {
+        handlePageMetrics(payload, sender);
       }
-      const payload = message.payload || {};
-      const timestamp = payload.timestamp || Date.now();
-      const hostname = payload.hostname || "unknown";
-      const mediaScore = Math.max(0, Math.min(1, payload.mediaScore || 0));
-      const domainMultiplier = getDomainMultiplier(settings, hostname);
-      const tabId = sender && sender.tab ? sender.tab.id : null;
-      const webRequestBytes = tabId != null ? tabBytes[tabId] || 0 : 0;
-      if (tabId != null) {
-        tabBytes[tabId] = 0;
+      return false;
+    case "activeTime":
+      if (isFromContentScript(sender)) {
+        handleActiveTime(payload, sender);
       }
-      const mergedBytes = Math.max(payload.bytes || 0, webRequestBytes);
-      const { dataGB, emissionsG } = calculateDataEmissions(
-        mergedBytes,
-        settings,
-        mediaScore,
-        domainMultiplier
-      );
-
-      const dayKey = getDateKey(timestamp);
-      const day = ensureDay(stats, dayKey);
-      day.pageViews += 1;
-      day.dataGB += dataGB;
-      day.emissionsG += emissionsG;
-      day.mediaScoreSum += mediaScore;
-
-      const domain = ensureDomain(stats, hostname);
-      domain.pageViews += 1;
-      domain.dataGB += dataGB;
-      domain.emissionsG += emissionsG;
-      domain.mediaScoreSum += mediaScore;
-      domain.lastSeen = timestamp;
-
-      if (Array.isArray(stats.recentPages)) {
-        stats.recentPages.unshift({
-          timestamp,
-          url: payload.url || "",
-          title: payload.title || "",
-          hostname,
-          dataGB,
-          emissionsG,
-          mediaScore,
-          resourceCounts: payload.resourceCounts || {}
-        });
-        stats.recentPages = stats.recentPages.slice(0, settings.recentPagesLimit);
+      return false;
+    case "resetStats":
+      if (!isFromExtensionPage(sender)) {
+        return false;
       }
-    });
-    return;
-  }
-
-  if (message.type === "activeTime") {
-    updateStats((stats, settings) => {
-      if (!settings.trackingEnabled) {
-        return;
-      }
-      const payload = message.payload || {};
-      const deltaSeconds = Number(payload.deltaSeconds || 0);
-      if (!Number.isFinite(deltaSeconds) || deltaSeconds <= 0) {
-        return;
-      }
-      const timestamp = payload.timestamp || Date.now();
-      const hostname = payload.hostname || "unknown";
-      const mediaScore = Math.max(0, Math.min(1, payload.mediaScore || 0));
-      const domainMultiplier = getDomainMultiplier(settings, hostname);
-      const emissionsG = calculateDeviceEmissions(deltaSeconds, settings, mediaScore, domainMultiplier);
-
-      const dayKey = getDateKey(timestamp);
-      const day = ensureDay(stats, dayKey);
-      day.activeSeconds += deltaSeconds;
-      day.emissionsG += emissionsG;
-
-      const domain = ensureDomain(stats, hostname);
-      domain.activeSeconds += deltaSeconds;
-      domain.emissionsG += emissionsG;
-      domain.lastSeen = timestamp;
-    });
-    return;
-  }
-
-  if (message.type === "resetStats") {
-    updateStats((stats) => {
-      stats.days = {};
-      stats.domains = {};
-      stats.recentPages = [];
-    }).then(() => sendResponse({ ok: true }));
-    return true;
+      updateStats((stats) => {
+        stats.days = {};
+        stats.domains = {};
+      }).then(() => sendResponse({ ok: true }));
+      return true;
+    default:
+      return false;
   }
 });

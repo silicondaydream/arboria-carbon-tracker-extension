@@ -1,26 +1,32 @@
 {
-  "name": "Arboria Carbon Tracker",
-  "description": "Browsing emissions made simple! Track carbon emissions resulting from your daily web browsing.",
-  "version": "0.2.0",
   "manifest_version": 3,
+  "name": "CiCo Carbon Tracker",
+  "short_name": "CiCo",
+  "description": "See the carbon footprint of your web browsing. Private, local-only CO2e estimates with daily trends and tips.",
+  "version": "1.0.0",
+  "minimum_chrome_version": "102",
   "background": {
     "service_worker": "functionality/background.js"
   },
   "action": {
-    "default_icon": "icons/icon-32x32.png",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    },
     "default_popup": "popup.html",
-    "default_title": "Arboria Carbon Tracker"
+    "default_title": "CiCo Carbon Tracker"
   },
   "icons": {
-    "16": "icons/icon-16x16.png",
-    "32": "icons/icon-32x32.png",
-    "128": "icons/icon-128x128.png"
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
   },
   "permissions": ["storage", "webRequest"],
-  "host_permissions": ["<all_urls>"],
+  "host_permissions": ["http://*/*", "https://*/*"],
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
+      "matches": ["http://*/*", "https://*/*"],
       "js": ["functionality/constants.js", "functionality/contentscript.js"],
       "run_at": "document_idle"
     }
@@ -28,5 +34,8 @@
   "options_ui": {
     "page": "options.html",
     "open_in_tab": true
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
   }
 }
